@@ -124,6 +124,22 @@ def import_native_run(run_id, ctx, output):
     print('Restored exact native input ' + digest, flush=True)
 
 
+def pin_locked_prelink(source):
+    """Fork CI workaround: unixnu fetch resets kits/XnuPrelink to UniXNU's pin; restore this device repo's locked revision."""
+    repo = Path(source) / 'kits/XnuPrelink'
+    locked = LOCK['xnu_prelink']['commit']
+    if not (repo / '.git').exists():
+        raise SystemExit('kits/XnuPrelink is not initialized')
+    head = subprocess.check_output(['git', '-C', str(repo), 'rev-parse', 'HEAD'], text=True).strip()
+    if head == locked:
+        return
+    result = subprocess.run(['git', '-C', str(repo), 'checkout', '-q', locked])
+    if result.returncode:
+        subprocess.run(['git', '-C', str(repo), 'fetch', 'origin', 'main'], check=True)
+        subprocess.run(['git', '-C', str(repo), 'checkout', '-q', locked], check=True)
+    print('Pinned kits/XnuPrelink to ' + locked, flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mode', choices=['configure', 'native', 'prelink', 'reuse-prelink', 'collect'])
@@ -204,6 +220,7 @@ def main():
     native_input = output / 'native-input.json'
     if args.mode == 'native':
         command(driver + ['fetch'] + common, source, output / 'fetch.log')
+        pin_locked_prelink(source)
         snapshot = status_snapshot(driver, common, source, output / 'status.json')
         verify_prelink_revision(snapshot)
         command(driver + ['build', 'kernel', '--skip-prelink'] + common, source, output / 'build-native.log')
@@ -212,6 +229,7 @@ def main():
             if not args.native_run:
                 raise SystemExit('--native-run is required to reuse a successful native artifact')
             command(driver + ['fetch'] + common, source, output / 'fetch.log')
+            pin_locked_prelink(source)
             command(driver + ['tree'] + common, source, output / 'tree.log')
             snapshot = status_snapshot(driver, common, source, output / 'status.json')
             verify_prelink_revision(snapshot)
