@@ -125,20 +125,28 @@ def import_native_run(run_id, ctx, output):
 
 
 def pin_locked_prelink(source):
-    """Fork CI workaround: unixnu fetch resets kits/XnuPrelink to UniXNU's pin; restore this device repo's locked revision."""
+    """Fork CI workaround: keep the device-locked XnuPrelink checkout across all unixnu prepare()/fetch passes."""
     repo = Path(source) / 'kits/XnuPrelink'
     locked = LOCK['xnu_prelink']['commit']
     if not (repo / '.git').exists():
         raise SystemExit('kits/XnuPrelink is not initialized')
-    head = subprocess.check_output(['git', '-C', str(repo), 'rev-parse', 'HEAD'], text=True).strip()
-    if head == locked:
-        return
-    result = subprocess.run(['git', '-C', str(repo), 'checkout', '-q', locked])
-    if result.returncode:
-        subprocess.run(['git', '-C', str(repo), 'fetch', 'origin', 'main'], check=True)
-        subprocess.run(['git', '-C', str(repo), 'checkout', '-q', locked], check=True)
-    print('Pinned kits/XnuPrelink to ' + locked, flush=True)
-
+    def head():
+        return subprocess.check_output(['git', '-C', str(repo), 'rev-parse', 'HEAD'], text=True).strip()
+    if head() != locked:
+        result = subprocess.run(['git', '-C', str(repo), 'checkout', '-q', locked])
+        if result.returncode:
+            subprocess.run(['git', '-C', str(repo), 'fetch', 'origin', 'main'], check=True)
+            subprocess.run(['git', '-C', str(repo), 'checkout', '-q', locked], check=True)
+    # unixnu build prelink calls prepare(), which runs git submodule update; a modified
+    # tracked file makes upstream update_submodules() leave this checkout alone.
+    readme = repo / 'README.md'
+    marker = b"\n<!-- tb710fu fork CI: keep pinned XnuPrelink checkout; do not reset -->\n"
+    data = readme.read_bytes()
+    if marker not in data:
+        readme.write_bytes(data + marker)
+    if head() != locked:
+        raise SystemExit('kits/XnuPrelink moved from the locked revision')
+    print('Pinned kits/XnuPrelink to ' + locked + ' (marked dirty so later unixnu prepare does not reset it)', flush=True)
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
